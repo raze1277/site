@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Тест — 100₽</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="site-header container">
+      <div class="brand"><a href="/">Sunlight</a></div>
+      <nav class="site-nav">
+        <a class="nav-link" href="/">Магазин</a>
+        <a class="nav-link" href="/static/profile.html">Профиль</a>
+        <a class="nav-link" href="/static/admin.html">Админ</a>
+        <a class="nav-link" href="/static/privacy.html">Privacy</a>
+      </nav>
+      <div class="actions"><a id="openInTg" class="btn btn-sm">Открыть в WebApp</a></div>
+    </header>
+
+    <div class="scene">
+      <div class="hero">
+        <div class="badge">🛒 Тестовый товар</div>
+        <div class="title">Тест — цифровой продукт</div>
+        <div class="price">100 ₽ <span id="converted" style="font-size:14px;color:#b6c7de;margin-left:8px">(≈ — USD)</span></div>
+        <div class="features">Моментальная доставка. Поддержка через Telegram. Адаптировано под WebApp.</div>
+        <div class="buy">
+          <button id="buyBtn" class="btn">Купить через Telegram</button>
+          <button id="fallbackBtn" class="ghost">Скопировать ссылку</button>
+        </div>
+        <div id="msg" class="status">Ожидание действия...</div>
+        <div id="invoiceBox" style="margin-top:10px;color:#9fb1cf;font-size:13px"></div>
+      </div>
+
+      <div class="card-wrap">
+        <div class="product" id="product">
+          <div class="coin">₽</div>
+          <div style="margin-top:12px;color:var(--muted);font-weight:600">Тест — 100₽</div>
+        </div>
+        <div class="sparkles" aria-hidden>
+          <span style="left:12%;top:8%;animation-delay:0s"></span>
+          <span style="left:78%;top:14%;width:6px;height:6px;animation-delay:0.4s"></span>
+          <span style="left:40%;top:82%;animation-delay:0.8s"></span>
+          <span style="left:86%;top:66%;width:6px;height:6px;animation-delay:1.1s"></span>
+        </div>
+      </div>
+
+      <footer>
+        <div class="notice">Подключено к бэкенду, который использует ваш торговый аккаунт Telegram для создания счёта через @send (CryptoBot). Не передаём ваши секреты клиенту.</div>
+        <div style="margin-top:10px">
+          <a href="/static/profile.html" class="ghost">Профиль</a>
+        </div>
+      </footer>
+    </div>
+
+    <script>
+      const API_BASE = window.location.origin;
+      const btn = document.getElementById('buyBtn');
+      const fallback = document.getElementById('fallbackBtn');
+      const msg = document.getElementById('msg');
+      let tgUser = null;
+
+      function setStatus(s){msg.textContent = s}
+
+      // Try to detect Telegram WebApp environment
+      async function _checkPreviewAndMaybeShowGate(){
+        try{
+          const res = await fetch('/preview_check');
+          if (!res.ok) return false;
+          const j = await res.json();
+          // if preview gating is enabled, and user isn't authed, and NOT inside Telegram WebApp -> show gate
+          if (j.enabled && !j.authed && !(window.Telegram && window.Telegram.WebApp)){
+            showPreviewGate();
+            return true;
+          }
+        }catch(e){/* ignore */}
+        return false;
+      }
+
+      if (window.Telegram && window.Telegram.WebApp){
+        try {
+          const user = Telegram.WebApp.initDataUnsafe.user; tgUser = user;
+          setStatus('Подключено к Telegram WebApp — пользователь: ' + (user.first_name || user.username || user.id));
+          // send initData to backend to establish a verified buyer session (optional but recommended)
+          try{
+            const initData = window.Telegram.WebApp.initData || window.Telegram.WebApp.initDataUnsafe || null;
+            if (initData){
+              fetch('/auth/tg-login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({initData: initData})}).catch(()=>{});
+            }
+          }catch(e){}
+        } catch(e){ setStatus('Запущено внутри Telegram, но данные недоступны.'); }
+      } else {
+        setStatus('Обычный браузер — при покупке потребуется ввести Telegram username.');
+      }
+
+      // Check preview gate (password) and show overlay if required
+      _checkPreviewAndMaybeShowGate();
+
+      // Preview gate UI
+      function showPreviewGate(){
+        if (document.getElementById('previewGate')) return;
+        const overlay = document.createElement('div');
+        overlay.id = 'previewGate';
+        overlay.style = 'position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(2,6,23,0.95);display:flex;align-items:center;justify-content:center;z-index:9999;';
+        overlay.innerHTML = `
+          <div style="max-width:420px;background:#071233;padding:24px;border-radius:12px;color:#e6eef8;text-align:center">
+            <div style="font-size:18px;font-weight:700;margin-bottom:8px">Приватная версия</div>
+            <div class="small" style="margin-bottom:12px;color:var(--muted)">Введите пароль для просмотра сайта</div>
+            <input id="previewPwd" type="password" placeholder="Пароль" style="width:100%;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);margin-bottom:10px;background:transparent;color:inherit" />
+            <div style="display:flex;gap:8px;justify-content:center">
+              <button id="previewSubmit" class="btn">Войти</button>
+            </div>
+            <div id="previewMsg" style="margin-top:8px;color:#ff9b9b"></div>
+          </div>`;
+        document.body.appendChild(overlay);
+        document.getElementById('previewSubmit').addEventListener('click', async ()=>{
+          const pw = document.getElementById('previewPwd').value || '';
+          try{
+            const r = await fetch('/preview_auth',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:pw})});
+            if (r.ok){ document.body.removeChild(overlay); setStatus('Доступ предоставлен'); return; }
+            const j = await r.json(); document.getElementById('previewMsg').innerText = j.detail || 'Неверный пароль';
+          }catch(e){ document.getElementById('previewMsg').innerText = 'Ошибка сети'; }
+        });
+      }
+
+      // fetch conversion rate (RUB -> USD) to show approximate amount to user
+      (async function fetchRate(){
+        try{
+          const r = await fetch(API_BASE + '/rate');
+          const j = await r.json();
+          const el = document.getElementById('converted');
+          if (j && j.product_price_usd){ el.textContent = `(≈ ${j.product_price_usd} USD)`; }
+        }catch(e){ /* ignore */ }
+      })();
+
+      async function createInvoice(){
+        btn.disabled = true; setStatus('Создаю счёт — отправляю запрос в CryptoBot...');
+        const body = { amount: 100, currency: 'RUB', product: 'Тест', comment: 'Заказ тест - 100₽' };
+        if (tgUser && tgUser.id) body.buyer_id = tgUser.id;
+        // не спрашиваем username в браузере — продолжаем без него (покупатель увидит ссылку на сайте)
+
+        try{
+          const r = await fetch(API_BASE + '/create_invoice',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+          let j = {};
+          try{ j = await r.json(); } catch(e){ /* ignore parse errors */ }
+          if (r.ok){
+            setStatus('Счёт отправлен. Статус: ' + j.status);
+
+            // if no invoice yet, poll /order/{id} for up to 25s
+            const orderId = j.order_id;
+            async function pollInvoice(){
+              const initialText = j.invoice_text || j.invoice_url;
+              if (initialText){
+                // show visible invoice text (phrase + link) and copy button (immediate case)
+                const box = document.getElementById('invoiceBox');
+                box.innerHTML = `<pre style="white-space:pre-wrap;margin:0;color:#9fb1cf">${initialText.replace(/</g,'&lt;')}</pre><div style="margin-top:6px"><button id="copyLinkBtn" class="ghost">Копировать</button></div>`;
+                document.getElementById('copyLinkBtn').addEventListener('click', async ()=>{
+                  const toCopy = j.invoice_text || j.invoice_url;
+                  try{ await navigator.clipboard.writeText(toCopy); alert('Скопировано'); }
+                  catch(e){ const ta = document.createElement('textarea'); ta.value = toCopy; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta); alert('Скопировано'); }
+                });
+                fallback.onclick = ()=>{navigator.clipboard.writeText(initialText); alert('Скопировано');};
+                setStatus('Счёт сформирован — текст скопирован в буфер');
+
+                // start a short poll to watch for payment confirmation (status -> paid)
+                (async function watchPaid(){
+                  const deadline = Date.now() + 60000; // watch for 60s
+                  while(Date.now() < deadline){
+                    await new Promise(r=>setTimeout(r, 2000));
+                    try{
+                      const s = await fetch(`${API_BASE}/order/${orderId}`);
+                      const dj = await s.json();
+                      if (dj.status === 'paid'){
+                        setStatus('Счёт оплачен — спасибо!');
+                        const box = document.getElementById('invoiceBox');
+                        box.innerHTML += '<div style="margin-top:8px;color:#7ee787;font-weight:700">Оплата подтверждена</div>';
+                        return;
+                      }
+                    }catch(e){ /* ignore */ }
+                  }
+                })();
+
+                return;
+              }
+              setStatus('Ожидание счёта от CryptoBot...');
+              const deadline = Date.now() + 25000;
+              while(Date.now() < deadline){
+                await new Promise(r=>setTimeout(r, 1000));
+                try{
+                  const res = await fetch(`${API_BASE}/order/${orderId}`);
+                  const data = await res.json();
+                      const display = data.invoice_text || data.invoice_url;
+                  if (display){
+                    // show visible invoice text (phrase + link) and provide manual copy button
+                    const box = document.getElementById('invoiceBox');
+                    box.innerHTML = `<pre style="white-space:pre-wrap;margin:0;color:#9fb1cf">${(display||'').replace(/</g,'&lt;')}</pre><div style="margin-top:6px"><button id="copyLinkBtn" class="ghost">Копировать</button></div>`;
+                    const copyBtn = document.getElementById('copyLinkBtn');
+                    copyBtn.addEventListener('click', async ()=>{
+                      try{ await navigator.clipboard.writeText(display); alert('Скопировано'); }
+                      catch(e){ const ta = document.createElement('textarea'); ta.value = display; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta); alert('Скопировано'); }
+                    });
+                    fallback.onclick = ()=>{navigator.clipboard.writeText(display); alert('Скопировано');};
+                    setStatus('Счёт сформирован — текст: ' + (data.invoice_url || ''));
+
+                    // if already paid, show confirmation; otherwise keep polling a short time
+                    if (data.status === 'paid'){
+                      box.innerHTML += '<div style="margin-top:8px;color:#7ee787;font-weight:700">Оплата подтверждена</div>';
+                      setStatus('Счёт оплачен — спасибо!');
+                      return;
+                    }
+
+                    (async function watchPaidExisting(){
+                      const deadline = Date.now() + 60000;
+                      while(Date.now() < deadline){
+                        await new Promise(r=>setTimeout(r,2000));
+                        try{ const s = await fetch(`${API_BASE}/order/${orderId}`); const dj = await s.json(); if (dj.status === 'paid'){ box.innerHTML += '<div style="margin-top:8px;color:#7ee787;font-weight:700">Оплата подтверждена</div>'; setStatus('Счёт оплачен — спасибо!'); return; } }
+                        catch(e){}
+                      }
+                    })();
+
+                    return;
+                  }
+                  if (data.status === 'error'){
+                    setStatus('Ошибка на сервере: ' + (data.error||'unknown'));
+                    return;
+                  }
+                }catch(err){ console.warn(err); }
+              }
+              setStatus('Счёт не получен — обновите страницу или проверьте /admin/orders.');
+            }
+
+            pollInvoice();
+          } else {
+            const details = j.error || j.detail || (j.details ? JSON.stringify(j.details) : null) || r.statusText;
+            setStatus('Ошибка: ' + details);
+            console.warn('create_invoice failed', j);
+          }
+        }catch(err){ setStatus('Сетевая ошибка — ' + err.message); }
+        btn.disabled = false;
+      }
+
+      btn.addEventListener('click', createInvoice);
+      fallback.addEventListener('click', ()=>{alert('Если ссылка есть — она будет скопирована автоматически после создания счёта.');});
+
+      // subtle product tilt interaction
+      const product = document.getElementById('product');
+      product.addEventListener('pointermove', e=>{
+        const r = product.getBoundingClientRect();
+        const dx = (e.clientX - (r.left + r.width/2))/r.width; const dy = (e.clientY - (r.top + r.height/2))/r.height;
+        product.style.transform = `rotateX(${(-dy*8).toFixed(1)}deg) rotateY(${(dx*10).toFixed(1)}deg)`;
+      });
+      product.addEventListener('pointerleave', ()=>product.style.transform='rotateX(14deg) rotateY(-12deg)');
+    </script>
+  </body>
+</html>

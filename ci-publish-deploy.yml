@@ -1,0 +1,84 @@
+name: Build, publish image and optional deploy
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-publish:
+    name: Build & publish Docker image to GHCR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v2
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v2
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v4
+        with:
+          context: .
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/sunlight:latest
+
+  deploy-to-ssh-host:
+    name: Deploy to remote host (runs only if SSH secrets present)
+    needs: build-and-publish
+    runs-on: ubuntu-latest
+    if: ${{ secrets.SSH_HOST && secrets.SSH_USERNAME && secrets.SSH_PRIVATE_KEY }}
+    steps:
+      - name: Deploy container on remote host via SSH
+        uses: appleboy/ssh-action@v0.1.8
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USERNAME }}
+          port: ${{ secrets.SSH_PORT || '22' }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          script: |
+            set -e
+            mkdir -p ~/sunlight
+
+            echo "Pulling image..."
+            docker pull ghcr.io/${{ github.repository_owner }}/sunlight:latest
+
+            echo "Stopping old container (if any)..."
+            docker stop sunlight || true
+            docker rm sunlight || true
+
+            echo "Starting new container..."
+            docker run -d --restart unless-stopped --name sunlight -p 8000:8000 \
+              -e TELEGRAM_API_ID="${{ secrets.TELEGRAM_API_ID }}" \
+              -e TELEGRAM_API_HASH="${{ secrets.TELEGRAM_API_HASH }}" \
+              -e TELEGRAM_SESSION="${{ secrets.TELEGRAM_SESSION || 'merchant_session' }}" \
+              -e CRYPTOBOT_USERNAME="${{ secrets.CRYPTOBOT_USERNAME }}" \
+              -e RUB_TO_USD_RATE="${{ secrets.RUB_TO_USD_RATE }}" \
+              -e PAYMENT_OPTIONS="${{ secrets.PAYMENT_OPTIONS }}" \
+              -e ADMIN_KEY="${{ secrets.ADMIN_KEY }}" \
+              -e ADMIN_USERNAME="${{ secrets.ADMIN_USERNAME }}" \
+              -e ADMIN_PASSWORD="${{ secrets.ADMIN_PASSWORD }}" \
+              -e SECRET_KEY="${{ secrets.SECRET_KEY }}" \
+              -e TELEGRAM_BOT_TOKEN="${{ secrets.TELEGRAM_BOT_TOKEN }}" \
+              -e COOKIE_SECURE="${{ secrets.COOKIE_SECURE }}" \
+              -e PREVIEW_PASSWORD="${{ secrets.PREVIEW_PASSWORD }}" \
+              -v ~/sunlight/merchant_session.session:/app/merchant_session.session:ro \
+              ghcr.io/${{ github.repository_owner }}/sunlight:latest
+
+            echo "Waiting for service to start..."
+            sleep 4
+            curl -fsS --max-time 5 http://127.0.0.1:8000/admin/status || true
+
+      - name: Deployment finished
+        run: echo "Deploy job finished. If the remote host has the session file and env secrets set, service should be running on port 8000."

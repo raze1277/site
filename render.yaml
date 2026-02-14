@@ -1,0 +1,17 @@
+# Render service configuration (minimal). After pushing this, connect the repo in Render
+# and set secrets/environment variables in the Render dashboard.
+
+services:
+  - type: web
+    name: sunlight
+    env: docker
+    branch: main
+    plan: starter
+    autoDeploy: true
+    envVars:
+      - key: TELEGRAM_SESSION
+        value: "/data/merchant_session"
+      - key: PREVIEW_PASSWORD
+        value: ""
+      - key: COOKIE_SECURE
+        value: "true"

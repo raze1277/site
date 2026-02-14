@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Профиль — Purchases</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="site-header container">
+      <div class="brand"><a href="/">Sunlight</a></div>
+      <nav class="site-nav">
+        <a class="nav-link" href="/">Магазин</a>
+        <a class="nav-link" href="/static/profile.html">Профиль</a>
+        <a class="nav-link" href="/static/admin.html">Админ</a>
+        <a class="nav-link" href="/static/privacy.html">Privacy</a>
+      </nav>
+      <div class="actions"><a class="btn btn-sm" href="/">На главную</a></div>
+    </header>
+
+    <div class="container">
+      <div class="card">
+        <div style="display:flex;align-items:center;gap:12px">
+          <h1>Профиль пользователя</h1>
+          <div style="margin-left:auto"><a href="/" class="ghost">← Вернуться</a></div>
+        </div>
+
+      <div id="profileBox" class="info">Загрузка информации профиля...</div>
+
+      <div class="tabs">
+        <div id="tabProfile" class="tab active">Профиль</div>
+        <div id="tabPurchases" class="tab">Покупки</div>
+      </div>
+
+      <div id="content">
+        <div id="profileContent">
+          <div class="small">Данные Telegram (если доступны)</div>
+          <div id="userInfo" style="margin-top:8px">—</div>
+          <div style="margin-top:12px">
+            <label class="small">Посмотреть покупки по username / id (если не в WebApp):</label>
+            <div style="display:flex;gap:8px;margin-top:8px">
+              <input id="viewerId" placeholder="@username или numeric id" style="flex:1;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit" />
+              <button id="loadBtn" class="btn">Показать покупки</button>
+            </div>
+            <div class="small" style="margin-top:8px;color:var(--muted)">Покупки привязаны к полю buyer_id / buyer_username заказа.</div>
+          </div>
+        </div>
+
+        <div id="purchasesContent" style="display:none;margin-top:18px">
+          <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+            <div class="small">Показываются актуальные заказы по указанному ID</div>
+            <button id="refreshPurchases" class="ghost" style="margin-left:auto">Обновить</button>
+          </div>
+          <div id="purchasesRoot">Загрузка...</div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const tabProfile = document.getElementById('tabProfile');
+      const tabPurchases = document.getElementById('tabPurchases');
+      const profileContent = document.getElementById('profileContent');
+      const purchasesContent = document.getElementById('purchasesContent');
+      const userInfo = document.getElementById('userInfo');
+      const profileBox = document.getElementById('profileBox');
+      const viewerId = document.getElementById('viewerId');
+      const loadBtn = document.getElementById('loadBtn');
+      const purchasesRoot = document.getElementById('purchasesRoot');
+      const refreshPurchases = document.getElementById('refreshPurchases');
+
+      let currentIdentifier = null; // buyer_id (number) or username
+
+      function showProfile(){ tabProfile.classList.add('active'); tabPurchases.classList.remove('active'); profileContent.style.display='block'; purchasesContent.style.display='none'; }
+      function showPurchases(){ tabProfile.classList.remove('active'); tabPurchases.classList.add('active'); profileContent.style.display='none'; purchasesContent.style.display='block'; loadPurchases(); }
+
+      tabProfile.addEventListener('click', showProfile);
+      tabPurchases.addEventListener('click', showPurchases);
+
+      // detect Telegram WebApp user if available
+      let tgUser = null;
+      if (window.Telegram && window.Telegram.WebApp){
+        try{ tgUser = Telegram.WebApp.initDataUnsafe.user; }
+        catch(e){ tgUser = null; }
+      }
+
+      // if not in WebApp, try to read verified buyer session cookie from /auth/me
+      (async function tryBuyerSession(){
+        if (!tgUser){
+          try{
+            const r = await fetch('/auth/me');
+            if (r.ok){ const j = await r.json(); if (j.buyer){ tgUser = { id: j.buyer.id, username: j.buyer.username }; renderUser(tgUser); return; } }
+          }catch(e){ /* ignore */ }
+        }
+      })();
+
+      function renderUser(u){
+        if (!u) return userInfo.innerText = '-';
+        currentIdentifier = u.id || u.username;
+        userInfo.innerHTML = `<div><strong>${u.first_name||u.username||u.id}</strong> ${u.username?`(@${u.username})`:''}</div><div class="small">id: ${u.id}</div>`;
+        viewerId.value = u.username ? `@${u.username}` : (u.id || '');
+        profileBox.innerText = 'Профиль загружен — откройте вкладку Покупки.';
+      }
+
+      if (tgUser){
+        renderUser(tgUser);
+      } else {
+        profileBox.innerText = 'Вы не в Telegram WebApp — можно посмотреть покупки по username или id.';
+        userInfo.innerText = '-';
+      }
+
+      async function loadPurchases(){
+        purchasesRoot.innerHTML = 'Загрузка...';
+        const id = (viewerId.value || currentIdentifier || '').toString().trim();
+        if (!id){ purchasesRoot.innerHTML = '<div class="small">Укажите @username или numeric id</div>'; return; }
+        // normalize id for fetch: strip @ for username
+        const ident = id.replace(/^@/, '');
+        try{
+          const res = await fetch(`/user/${encodeURIComponent(ident)}/orders`);
+          if (!res.ok){ purchasesRoot.innerHTML = '<div class="small">Ошибка при получении заказов</div>'; return; }
+          const data = await res.json();
+          if (!data.length) { purchasesRoot.innerHTML = '<div class="small">Покупок не найдено</div>'; return; }
+          const table = document.createElement('table');
+          const thead = document.createElement('thead');
+          thead.innerHTML = '<tr><th>ID</th><th>Product</th><th>Amount</th><th>Status</th><th>Invoice</th><th>Actions</th></tr>';
+          table.appendChild(thead);
+          const tbody = document.createElement('tbody');
+          data.forEach(o=>{
+            const tr = document.createElement('tr');
+            const invoiceCell = o.invoice_text ? `<pre style="margin:0;max-width:360px;white-space:pre-wrap">${(o.invoice_text||'').replace(/</g,'&lt;')}</pre>` : (o.invoice_url?`<a href="${o.invoice_url}" target="_blank">Открыть</a>`:'-');
+            tr.innerHTML = `
+              <td><code style="font-size:12px">${o.id}</code></td>
+              <td>${o.product}</td>
+              <td>${o.amount} ${o.currency}</td>
+              <td><span class="small">${o.status}</span></td>
+              <td>${invoiceCell}</td>
+              <td style="white-space:nowrap">
+                <button class="ghost" data-id="${o.id}" data-action="copy">Копировать</button>
+                ${o.invoice_url?`<a class="ghost" href="${o.invoice_url}" target="_blank">Открыть</a>`:''}
+              </td>
+            `;
+            tbody.appendChild(tr);
+          });
+          table.appendChild(tbody);
+          purchasesRoot.innerHTML = '';
+          purchasesRoot.appendChild(table);
+          document.querySelectorAll('button[data-action="copy"]').forEach(b=>b.addEventListener('click', async e=>{
+            const id = e.currentTarget.dataset.id;
+            const ord = data.find(x=>x.id===id);
+            const txt = ord.invoice_text || ord.invoice_url || '';
+            try{ await navigator.clipboard.writeText(txt); alert('Скопировано'); }catch(err){ alert('Не удалось скопировать'); }
+          }));
+        }catch(err){ purchasesRoot.innerHTML = '<div class="small">Ошибка при запросе</div>'; }
+      }
+
+      loadBtn.addEventListener('click', ()=>{ showPurchases(); });
+      refreshPurchases.addEventListener('click', loadPurchases);
+
+      // if we have a Telegram WebApp user, auto-open purchases
+      if (tgUser){ tabPurchases.click(); }
+    </script>
+  </body>
+</html>

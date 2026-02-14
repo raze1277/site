@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Privacy — Политика конфиденциальности</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="site-header container">
+      <div class="brand"><a href="/">Sunlight</a></div>
+      <nav class="site-nav">
+        <a class="nav-link" href="/">Магазин</a>
+        <a class="nav-link" href="/static/profile.html">Профиль</a>
+        <a class="nav-link" href="/static/admin.html">Админ</a>
+        <a class="nav-link" href="/static/privacy.html">Privacy</a>
+      </nav>
+      <div class="actions"><a class="btn btn-sm" href="/">На главную</a></div>
+    </header>
+
+    <div class="container">
+      <div class="card">
+        <h2>Политика конфиденциальности (кратко)</h2>
+        <p class="small">Этот демонстрационный магазин сохраняет минимальную информацию: идентификатор Telegram (buyer_id) или username для сопоставления покупателя и историю заказов. Не сохраняются пароли, токены или платёжные данные пользователей — платёж проходит через CryptoBot.</p>
+        <h3>Что мы собираем</h3>
+        <ul>
+          <li>buyer_id / buyer_username — для сопоставления покупок</li>
+          <li>тексты invoice (invoice_text) — чтобы показать ссылку покупателю</li>
+          <li>журналы действий (invoices.log) — технические записи без персональных данных</li>
+        </ul>
+        <h3>Как мы храним данные</h3>
+        <p class="small">Данные хранятся в SQLite (демо). Для продакшена переключитесь на отдельную защищённую БД и настраивайте регулярные бэкапы и retention policy.</p>
+        <h3>Ваши права</h3>
+        <p class="small">Вы можете запросить экспорт или удаление ваших данных через админ‑интерфейс (или написать владельцу проекта).</p>
+        <p class="small">Контакт: owner@example.com</p>
+      </div>
+    </div>
+  </body>
+</html>

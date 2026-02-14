@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Admin — Orders</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="site-header container">
+      <div class="brand"><a href="/">Sunlight</a></div>
+      <nav class="site-nav">
+        <a class="nav-link" href="/">Магазин</a>
+        <a class="nav-link" href="/static/profile.html">Профиль</a>
+        <a class="nav-link" href="/static/admin.html">Админ</a>
+        <a class="nav-link" href="/static/privacy.html">Privacy</a>
+      </nav>
+      <div class="actions"><a class="btn btn-sm" href="/static/admin.html">Admin</a></div>
+    </header>
+
+    <div class="container">
+      <h2>Админ — Заказы</h2>
+      <div style="display:flex;gap:12px;align-items:center;margin-bottom:12px">
+      <input id="q" placeholder="Поиск ID / username / invoice" style="padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);width:320px;background:transparent;color:inherit" />
+      <select id="statusFilter" style="padding:8px;border-radius:8px;background:transparent;color:inherit;border:1px solid rgba(255,255,255,0.04)">
+        <option value="">Все статусы</option>
+        <option value="pending">pending</option>
+        <option value="command_sent">command_sent</option>
+        <option value="waiting_for_invoice">waiting_for_invoice</option>
+        <option value="sent">sent</option>
+        <option value="paid">paid</option>
+        <option value="error">error</option>
+      </select>
+      <button id="refreshBtn" class="btn" style="padding:8px 12px">Обновить</button>
+      <button id="exportBtn" class="btn" style="padding:8px 12px">Экспорт CSV</button>
+      <button id="logsBtn" class="ghost" style="padding:8px 12px">Показать логи</button>
+
+      <!-- Admin login (cookie-based) -->
+      <div id="loginBox" style="margin-left:auto;display:flex;gap:8px;align-items:center">
+        <input id="adminUser" placeholder="admin" style="padding:6px;border-radius:6px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit;width:120px" />
+        <input id="adminPass" type="password" placeholder="password" style="padding:6px;border-radius:6px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit;width:160px" />
+        <button id="loginBtn" class="btn">Войти</button>
+        <button id="logoutBtn" class="ghost">Выйти</button>
+      </div>
+    </div>
+
+    <div id="root">Загрузка...</div>
+
+    <div id="logs" style="display:none;margin-top:12px;background:rgba(255,255,255,0.02);padding:12px;border-radius:8px;max-height:220px;overflow:auto;font-size:13px;color:#cfe3ff"></div>
+
+    <script>
+      let ordersCache = [];
+      const root = document.getElementById('root');
+      const q = document.getElementById('q');
+      const statusFilter = document.getElementById('statusFilter');
+      const countEl = document.getElementById('count');
+
+      // adminKey fallback (keeps backward compatibility with x-admin-key header)
+      let adminKey = sessionStorage.getItem('adminKey') || '';
+      function adminFetch(url, opts={}){ opts.headers = Object.assign(opts.headers||{}, {}); if (adminKey) opts.headers['x-admin-key'] = adminKey; return fetch(url, opts); }
+
+      function renderTable(data){
+        ordersCache = data;
+        countEl.textContent = data.length;
+        if (!data.length) return root.innerHTML = '<div>Нет заказов</div>';
+        const table = document.createElement('table');
+        const thead = document.createElement('thead');
+        thead.innerHTML = '<tr><th>ID</th><th>Buyer</th><th>Product</th><th>Amount</th><th>Status</th><th>Invoice</th><th>Actions</th></tr>';
+        table.appendChild(thead);
+        const tbody = document.createElement('tbody');
+        data.forEach(o=>{
+          const tr = document.createElement('tr');
+          const buyer = o.buyer_username||o.buyer_id||'-';
+          const invBtn = o.invoice_url?`<a href="${o.invoice_url}" target="_blank">открыть</a>`:'-';
+          const invoiceTextBtn = o.invoice_text?`<button class="ghost" data-id="${o.id}" data-action="view">Текст</button>`:'<button class="ghost" disabled>Текст</button>';
+          tr.innerHTML = `
+            <td><code style="font-size:12px">${o.id}</code></td>
+            <td>${buyer}</td>
+            <td>${o.product}</td>
+            <td>${o.amount} ${o.currency}</td>
+            <td><span class="badge ${o.status||''}">${o.status}</span></td>
+            <td>${invBtn}</td>
+            <td style="white-space:nowrap">
+              ${invoiceTextBtn}
+              <button class="ghost" data-id="${o.id}" data-action="copy">Копировать</button>
+              <button class="ghost" data-id="${o.id}" data-action="resend">Отправить покупателю</button>
+              <button class="ghost" data-id="${o.id}" data-action="markpaid">Отметить оплачен</button>
+            </td>
+          `;
+          tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        root.innerHTML=''; root.appendChild(table);
+
+        // attach handlers
+        document.querySelectorAll('button[data-action]').forEach(b=>b.addEventListener('click', onAction));
+        document.querySelectorAll('button[data-action="view"]').forEach(b=>b.addEventListener('click', e=>{
+          const id = e.currentTarget.dataset.id;
+          const ord = ordersCache.find(x=>x.id===id);
+          if (!ord) return alert('Order not found');
+          const win = window.open('','_blank');
+          win.document.body.style.background='#071233'; win.document.body.style.color='#e6eef8';
+          win.document.body.innerHTML = `<pre style="white-space:pre-wrap">${(ord.invoice_text||'').replace(/</g,'&lt;')}</pre>`;
+        }));
+      }
+
+      async function onAction(e){
+        const id = e.currentTarget.dataset.id;
+        const action = e.currentTarget.dataset.action;
+        if (action==='copy'){
+          const ord = ordersCache.find(x=>x.id===id);
+          const txt = ord.invoice_text || ord.invoice_url || '';
+          try{ await navigator.clipboard.writeText(txt); alert('Скопировано'); } catch(e){ alert('Не удалось скопировать'); }
+          return;
+        }
+        if (action==='resend'){
+          if (!confirm('Отправить invoice_text покупателю?')) return;
+          const r = await adminFetch(`/admin/resend_notification/${id}`,{method:'POST'});
+          if (r.ok) alert('Отправлено'); else alert('Ошибка');
+          return;
+        }
+        if (action==='markpaid'){
+          if (!confirm('Отметить заказ как оплаченный?')) return;
+          const r = await adminFetch(`/admin/mark_paid/${id}`,{method:'POST'});
+          if (r.ok) { alert('Отмечено'); load(); } else alert('Ошибка');
+          return;
+        }
+      }
+
+      async function checkAuth(){
+        // check cookie-based admin session first
+        try{
+          const r = await fetch('/auth/me');
+          if (r.ok){
+            const j = await r.json();
+            if (j.admin){
+              document.getElementById('adminUser').value = j.admin.user || '';
+              document.getElementById('adminPass').value = '';
+              document.getElementById('loginBox').style.display = 'none';
+              adminKey = ''; // prefer cookie-based session
+              return true;
+            }
+          }
+        }catch(e){/* ignore */}
+        // fallback to x-admin-key stored in sessionStorage
+        adminKey = sessionStorage.getItem('adminKey') || '';
+        if (!adminKey){
+          try{ adminKey = prompt('Введите ADMIN KEY (для доступа к админ‑панели)'); }catch(e){ adminKey = ''; }
+          if (adminKey) sessionStorage.setItem('adminKey', adminKey);
+        }
+        if (adminKey) {
+          document.getElementById('loginBox').style.display = 'none';
+          return true;
+        }
+        // show login box if nothing
+        document.getElementById('loginBox').style.display = 'flex';
+        return false;
+      }
+
+      document.getElementById('loginBtn').addEventListener('click', async ()=>{
+        const u = document.getElementById('adminUser').value || '';
+        const p = document.getElementById('adminPass').value || '';
+        try{
+          const r = await fetch('/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:u,password:p})});
+          if (r.ok){ alert('Вход выполнен'); document.getElementById('loginBox').style.display='none'; adminKey=''; sessionStorage.removeItem('adminKey'); await load(); } else { const j = await r.json(); alert('Ошибка: ' + (j.detail||r.statusText)); }
+        }catch(e){ alert('Ошибка сети'); }
+      });
+      document.getElementById('logoutBtn').addEventListener('click', async ()=>{
+        try{ await fetch('/auth/logout',{method:'POST'}); sessionStorage.removeItem('adminKey'); adminKey=''; document.getElementById('loginBox').style.display='flex'; alert('Вышли'); }catch(e){ alert('Ошибка'); }
+      });
+
+      async function load(){
+        const ok = await checkAuth();
+        if (!ok) return root.innerHTML = '<div>Требуется авторизация</div>';
+        root.innerHTML = 'Загрузка...';
+        const r = await adminFetch('/admin/orders');
+        const data = await r.json();
+        // apply search & filter
+        const qv = (q.value||'').toLowerCase();
+        const sf = statusFilter.value;
+        const filtered = data.filter(o=>{
+          if (sf && o.status!==sf) return false;
+          if (!qv) return true;
+          return (o.id||'').toLowerCase().includes(qv) || (o.buyer_username||'').toLowerCase().includes(qv) || (o.invoice_url||'').toLowerCase().includes(qv) || (o.invoice_text||'').toLowerCase().includes(qv);
+        });
+        renderTable(filtered);
+      }
+
+      document.getElementById('refreshBtn').addEventListener('click', load);
+      document.getElementById('exportBtn').addEventListener('click', async ()=>{
+        const r = await adminFetch('/admin/export');
+        const j = await r.json();
+        const blob = new Blob([j.csv], {type:'text/csv'});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href=url; a.download='orders.csv'; a.click(); URL.revokeObjectURL(url);
+      });
+      document.getElementById('logsBtn').addEventListener('click', async ()=>{
+        const lg = document.getElementById('logs');
+        if (lg.style.display==='none'){ lg.style.display='block'; lg.innerText='Loading...'; const r = await adminFetch('/admin/logs?lines=200'); const j = await r.json(); lg.innerText = j.lines.join('\n') || '—'; } else { lg.style.display='none'; }
+      });
+      q.addEventListener('input', load);
+      statusFilter.addEventListener('change', load);
+      load();
+    </script>
+  </body>
+</html>
